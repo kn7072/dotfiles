@@ -88,7 +88,8 @@ local function set_mapping(buf, buffers_info)
 
     for k, v in pairs(mappings) do
         api.nvim_buf_set_keymap(buf, 'n', k,
-                                ':lua require"switch_buffer".' .. v .. '<cr>',
+                                ':lua require"switch_buffer_old".' .. v ..
+                                    '<cr>',
                                 {nowait = true, noremap = true, silent = true})
     end
 
@@ -100,7 +101,8 @@ local function set_mapping(buf, buffers_info)
     for buff_hd, buff_name in spairs(buffers_info, fun_order) do
         local current_char = other_chars[char_index]
         buffers_maps[current_char] = buff_hd
-        local row = string.format("%s %s", other_chars[char_index], buff_name)
+        local row = string.format("%s | <C-%s> | %s", other_chars[char_index],
+                                  other_chars[char_index], buff_name)
         buffers_info[buff_hd] = row
         char_index = char_index + 1
     end
@@ -141,6 +143,7 @@ local function get_max_length(tbl)
 end
 
 function M.open_window(plugin_buffer, buffers_info)
+    local ns_id = vim.api.nvim_create_namespace('my_plugin_highlights')
     -- local buf = api.nvim_create_buf(false, true)
     -- local plugin_buffer = api.nvim_create_buf(false, true)
 
@@ -160,6 +163,16 @@ function M.open_window(plugin_buffer, buffers_info)
     -- api.nvim_buf_set_lines(plugin_buffer, 0, -1, false, border_lines)
     api.nvim_buf_set_lines(plugin_buffer, 0, -1, false,
                            prepare_table_for_show(buffers_info)) -- vim.tbl_values(buffers_info)
+
+    local lines = prepare_table_for_show(buffers_info) -- Получите текст ещё раз для расчёта длины
+    for i, line_text in ipairs(lines) do
+        -- Строки в Lua начинаются с 1, но API Neovim использует индексацию с 0, поэтому нужно i - 1
+        -- end_col — это байтовая позиция, #line_text получает длину в байтах (в данном случае для чистого ASCII всё в порядке)
+        api.nvim_buf_set_extmark(plugin_buffer, ns_id, i - 1, 0, {
+            end_col = #line_text - 2 * i,
+            hl_group = 'MyFolded' -- Здесь укажите группу цветов, например 'Error', 'String' и т.д.
+        })
+    end
 
     local window_opt = {
         win = current_win,
@@ -196,16 +209,33 @@ function M.setup(user_config)
 end
 
 function M.pick()
-    buffers_info = M.get_all_displayed_buffers()
+    local buffers_info = M.get_all_displayed_buffers()
     local plugin_buffer = api.nvim_create_buf(false, true)
 
     local used_character = set_mapping(plugin_buffer, buffers_info)
     local buffers_window = M.open_window(plugin_buffer, buffers_info)
     local key = get_char()
+    -- local key = vim.fn.get_char_str()
+    print(key)
+    print(vim.fn.keytrans(key))
 
-    local chosen_buffer = vim.tbl_get(used_character, key)
-    if chosen_buffer then
-        api.nvim_set_current_buf(chosen_buffer)
+    local keytrans = vim.fn.keytrans(key)
+    -- если подпадает под регулярку - значит зажат контр + буква - закрываем буфер
+    local k_match = keytrans:match("<C%-(%u)>")
+    local k_without_ctrl = k_match and k_match:lower() or "?"
+    print("k + " .. k_without_ctrl)
+
+    if keytrans == "<C-R>" then
+        print("ok")
+    end
+
+    local chosen_buffer_to_focus = vim.tbl_get(used_character, key)
+    local chosen_buffer_to_close = vim.tbl_get(used_character, k_without_ctrl)
+    if chosen_buffer_to_focus then
+        api.nvim_set_current_buf(chosen_buffer_to_focus)
+        -- api.nvim_buf_delete(chosen_buffer_to_focus, {force = true})
+    elseif chosen_buffer_to_close then
+        api.nvim_buf_delete(chosen_buffer_to_close, {force = true})
     end
 
     local window = nil
